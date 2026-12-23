@@ -19,7 +19,7 @@ import java.time.ZoneOffset
 
 class LogicTest {
     private val start = LocalDate.of(2026, 12, 23).toEpochDay()
-    private fun med(vararg minutes: Int) = Medicine(id = 1, startDay = start, times = minutes.map { DoseTime(it, 1.0) })
+    private fun med(vararg minutes: Int) = Medicine(id = 1, repeat = Repeat.DAILY, startDay = start, times = minutes.map { DoseTime(it, 1.0) })
 
     @Test fun `jalali known dates`() {
         fun check(g: LocalDate, y: Int, m: Int, d: Int) {
@@ -66,6 +66,9 @@ class LogicTest {
         assertTrue(Schedule.occursOn(course, start + 1))
         assertFalse(Schedule.occursOn(course, start + 2))
     }
+
+    @Test fun `a medicine without a reminder is never planned`() =
+        assertTrue(Schedule.planDay(Medicine(id = 1, startDay = start), start).isEmpty())
 
     @Test fun `every eight hours wraps around midnight`() =
         assertEquals(listOf(360, 840, 1320), Schedule.everyHours(8, 840, 1.0).map { it.minute })

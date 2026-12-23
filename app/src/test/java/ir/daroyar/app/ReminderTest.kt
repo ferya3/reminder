@@ -60,7 +60,7 @@ class ReminderTest {
     @After fun tearDown() = db.close()
 
     private fun med(vararg minutes: Int) =
-        Medicine(name = "متفورمین", startDay = day.toEpochDay(), times = minutes.map { DoseTime(it, 1.0) })
+        Medicine(name = "متفورمین", repeat = Repeat.DAILY, startDay = day.toEpochDay(), times = minutes.map { DoseTime(it, 1.0) })
     private suspend fun add(m: Medicine): Long { var id = 0L; reminders.edit { id = save(m) }; return id }
     private suspend fun at(t: LocalDateTime) { now = t; reminders.refresh() }
     private suspend fun statuses(d: LocalDate = day) = repo.store.allDoses().filter { it.day == d.toEpochDay() }.map { it.status }
@@ -151,6 +151,19 @@ class ReminderTest {
         reminders.edit { setPaused(id, false) }
         assertEquals(1, repo.store.allDoses().count { it.status == DoseStatus.MISSED })
         assertEquals(day.plusDays(6).atTime(8, 0), nextAlarmClock())
+    }
+
+    @Test fun `reminder is added to a listed medicine and removed again`() = runBlocking {
+        val id = add(Medicine(name = "سفالکسین", startDay = day.toEpochDay(), stock = 9.0))
+        assertNull(nextAlarmClock())
+        reminders.edit { edit(id) { it.copy(repeat = Repeat.DAILY, times = listOf(DoseTime(480, 1.0))) } }
+        assertEquals(day.atTime(8, 0), nextAlarmClock())
+        at(day.atTime(8, 0))
+        reminders.edit { removeReminder(id) }
+        assertNull(shown())
+        assertNull(nextAlarmClock())
+        assertEquals("medicine and history stay", listOf(DoseStatus.MISSED), statuses())
+        assertEquals(9.0, repo.store.medicine(id)!!.stock!!, 0.0)
     }
 
     @Test fun `low stock is announced once`() = runBlocking {

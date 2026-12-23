@@ -66,7 +66,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
-fun TodayScreen(day: Long, onDay: (Long) -> Unit, onAdd: () -> Unit, onOpenSettings: () -> Unit) {
+fun TodayScreen(day: Long, onDay: (Long) -> Unit, onAdd: () -> Unit, onAddReminder: () -> Unit, onOpenSettings: () -> Unit) {
     val app = LocalContext.current.app
     val store = app.repo.store
     val meds by remember { store.medicinesFlow() }.collectAsStateWithLifecycle(null)
@@ -106,12 +106,13 @@ fun TodayScreen(day: Long, onDay: (Long) -> Unit, onAdd: () -> Unit, onOpenSetti
 
         if (doses.isEmpty()) item {
             Column(Modifier.fillMaxWidth().padding(vertical = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(if (all.isEmpty()) "هنوز دارویی ثبت نکرده‌ای" else "برای این روز نوبتی نیست", style = MaterialTheme.typography.titleMedium)
-                if (all.isEmpty()) Text(
-                    "دکمهٔ «داروی جدید» را بزن و ساعت‌هایی را که دکتر گفته وارد کن.",
+                val noReminder = all.none { it.hasReminder }
+                Text(if (all.isEmpty()) "هنوز دارویی ثبت نکرده‌ای" else if (noReminder) "حالا یادآوری بگذار" else "برای این روز نوبتی نیست", style = MaterialTheme.typography.titleMedium)
+                if (noReminder) Text(
+                    if (all.isEmpty()) "اول همهٔ داروهایت را اضافه کن؛ بعد برای هر کدام دستور مصرف می‌نویسی." else "داروهایت ثبت شده‌اند. قرص را انتخاب کن و ساعت و دستور مصرفش را بنویس.",
                     Modifier.padding(top = 6.dp), MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
                 )
-                if (all.isEmpty()) Button(onAdd, Modifier.padding(top = 20.dp)) { Text("داروی جدید") }
+                if (noReminder) Button(if (all.isEmpty()) onAdd else onAddReminder, Modifier.padding(top = 20.dp)) { Text(if (all.isEmpty()) "افزودن دارو" else "یادآوری جدید") }
             }
         }
         doses.groupBy { it.minute }.forEach { (minute, group) ->
@@ -189,7 +190,7 @@ private fun DoseCard(m: Medicine, d: Dose, now: Long, answerable: Boolean) {
             MedPicture(m, 58.dp, zoomable = true)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(listOf(m.name, m.strength).filter { it.isNotBlank() }.joinToString(" "), style = MaterialTheme.typography.titleMedium)
+                Text(m.title, style = MaterialTheme.typography.titleMedium)
                 Text(Notifier.describe(m, d.amount), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                 val (label, color) = when {
                     d.status == DoseStatus.TAKEN -> "مصرف شد • ${d.actedAt?.let(::faMoment).orEmpty()}" to MaterialTheme.colorScheme.primary

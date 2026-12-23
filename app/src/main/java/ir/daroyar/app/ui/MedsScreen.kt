@@ -49,23 +49,23 @@ fun describeSchedule(m: Medicine): String {
         Repeat.CYCLE -> "${m.cycleOn.fa()} روز مصرف، ${m.cycleOff.fa()} روز استراحت"
         else -> m.repeat.label
     }
-    return if (m.repeat == Repeat.AS_NEEDED) days else "$days • ساعت " + m.times.sortedBy { it.minute }.joinToString("، ") { faTime(it.minute) }
+    return if (m.repeat == Repeat.AS_NEEDED || !m.hasReminder) days else "$days • ساعت " + m.times.sortedBy { it.minute }.joinToString("، ") { faTime(it.minute) }
 }
 
 @Composable
-fun MedsScreen(onEdit: (Long) -> Unit) {
+fun MedsScreen(onEdit: (Long) -> Unit, onReminder: (Long) -> Unit) {
     val app = LocalContext.current.app
     val meds by remember { app.repo.store.medicinesFlow() }.collectAsStateWithLifecycle(null)
     val list = meds ?: return
     LazyColumn(contentPadding = PaddingValues(top = 12.dp, bottom = 96.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { Text("داروهای من", style = MaterialTheme.typography.headlineMedium) }
-        if (list.isEmpty()) item { Text("هنوز دارویی اضافه نکرده‌ای.", Modifier.padding(top = 24.dp)) }
-        items(list, { it.id }) { MedCard(it) { onEdit(it.id) } }
+        if (list.isEmpty()) item { Text("اول همهٔ داروهایت را اینجا اضافه کن؛ بعد در صفحهٔ «یادآوری» برای هر کدام دستور مصرف بنویس.", Modifier.padding(top = 24.dp)) }
+        items(list, { it.id }) { MedCard(it, { onEdit(it.id) }, { onReminder(it.id) }) }
     }
 }
 
 @Composable
-private fun MedCard(m: Medicine, onEdit: () -> Unit) {
+private fun MedCard(m: Medicine, onEdit: () -> Unit, onReminder: () -> Unit) {
     val app = LocalContext.current.app
     var refill by remember { mutableStateOf(false) }
     val ended = m.endDay != null && m.endDay < app.repo.today()
@@ -74,10 +74,8 @@ private fun MedCard(m: Medicine, onEdit: () -> Unit) {
             MedPicture(m, 64.dp, zoomable = true)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(listOf(m.name, m.strength).filter { it.isNotBlank() }.joinToString(" "), style = MaterialTheme.typography.titleMedium)
+                Text(m.title, style = MaterialTheme.typography.titleMedium)
                 Text(describeSchedule(m), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-                if (m.paused || ended) Text(if (ended) "دوره تمام شده" else "متوقف شده", color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.labelLarge)
-                else if (m.endDay != null) Text("تا ${faDate(m.endDay)}", style = MaterialTheme.typography.bodySmall)
                 if (m.stock != null) {
                     val use = Schedule.dailyUse(m)
                     val left = if (use > 0 && !m.paused && !ended) " (حدود ${(m.stock / use).toInt().fa()} روز)" else ""
@@ -91,7 +89,7 @@ private fun MedCard(m: Medicine, onEdit: () -> Unit) {
             Icon(Icons.Default.Edit, "ویرایش", tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Row {
-            if (!ended) TextButton({ app.scope.launch { app.reminders.edit { setPaused(m.id, !m.paused) } } }) { Text(if (m.paused) "ادامه بده" else "توقف موقت") }
+            TextButton(onReminder) { Text(if (m.hasReminder) "ویرایش یادآوری" else "گذاشتن یادآوری") }
             if (m.stock != null) TextButton({ refill = true }) { Text("افزودن موجودی") }
         }
     }

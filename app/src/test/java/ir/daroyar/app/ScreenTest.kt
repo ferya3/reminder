@@ -11,6 +11,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -58,9 +59,10 @@ class ScreenTest {
 
     private fun seed() = runBlocking {
         val s = app.repo.store
-        val a = s.insert(Medicine(name = "متفورمین", strength = "۵۰۰ میلی‌گرم", photo = pillPhoto(), food = Food.AFTER, times = listOf(DoseTime(1, 1.0), DoseTime(1439, 1.0)), stock = 24.0, startDay = today - 40, generatedThrough = today))
-        val b = s.insert(Medicine(name = "آموکسی‌سیلین", form = MedForm.CAPSULE, color = 3, times = listOf(DoseTime(1, 1.0)), stock = 3.0, startDay = today - 5, endDay = today + 2, generatedThrough = today, notes = "با یک لیوان آب"))
+        val a = s.insert(Medicine(name = "متفورمین", strength = "۵۰۰ میلی‌گرم", photo = pillPhoto(), repeat = Repeat.DAILY, food = Food.AFTER, times = listOf(DoseTime(1, 1.0), DoseTime(1439, 1.0)), stock = 24.0, startDay = today - 40, generatedThrough = today))
+        val b = s.insert(Medicine(name = "آموکسی‌سیلین", form = MedForm.CAPSULE, color = 3, repeat = Repeat.DAILY, times = listOf(DoseTime(1, 1.0)), stock = 3.0, startDay = today - 5, endDay = today + 2, generatedThrough = today, notes = "با یک لیوان آب"))
         s.insert(Medicine(name = "استامینوفن", color = 1, repeat = Repeat.AS_NEEDED))
+        s.insert(Medicine(name = "ویتامین D3", form = MedForm.DROPS, color = 4))
         s.insertDoses((0L..25L).flatMap { i ->
             listOf(
                 Dose(medId = a, day = today - i, minute = 1, amount = 1.0, status = if (i % 9 == 4L) DoseStatus.MISSED else DoseStatus.TAKEN, actedAt = System.currentTimeMillis() - i * 86_400_000),
@@ -86,8 +88,9 @@ class ScreenTest {
     @Test fun todayDark() { seed(); show(0, 2); rule.waitUntil(5000) { rule.onAllNodes(hasText("آموکسی‌سیلین")).fetchSemanticsNodes().isNotEmpty() }; shot("today-dark") }
     @Test fun todayEmpty() { show(0); shot("today-empty") }
     @Test fun medicines() { seed(); show(1); rule.waitUntil(5000) { rule.onAllNodes(hasText("آموکسی‌سیلین")).fetchSemanticsNodes().isNotEmpty() }; shot("medicines") }
-    @Test fun report() { seed(); show(2); rule.waitUntil(5000) { rule.onAllNodes(hasText("هر دارو در ۳۰ روز اخیر")).fetchSemanticsNodes().isNotEmpty() }; shot("report") }
-    @Test fun settings() { show(3); shot("settings") }
+    @Test fun report() { seed(); show(3); rule.waitUntil(5000) { rule.onAllNodes(hasText("هر دارو در ۳۰ روز اخیر")).fetchSemanticsNodes().isNotEmpty() }; shot("report") }
+    @Test fun reminders() { seed(); show(2); rule.waitUntil(5000) { rule.onAllNodes(hasText("آموکسی‌سیلین")).fetchSemanticsNodes().isNotEmpty() }; shot("reminders") }
+    @Test fun settings() { show(4); shot("settings") }
 
     @Test fun alarm() {
         val m = Medicine(id = 1, name = "متفورمین", strength = "۵۰۰ میلی‌گرم", photo = pillPhoto(), food = Food.AFTER, notes = "با یک لیوان آب")
@@ -104,26 +107,44 @@ class ScreenTest {
         shot("alarm-several")
     }
 
-    @Test fun `add a medicine through the form`() {
+    private fun waitFor(text: String) = rule.waitUntil(5000) { rule.onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty() }
+
+    @Test fun `add all medicines first, then pick one and write its instructions`() {
         show(0)
-        rule.onNodeWithText("داروی جدید").performClick()
+        waitFor("افزودن دارو")
+        rule.onNodeWithText("افزودن دارو").performClick()
         rule.onNodeWithText("ذخیره").performClick()
         rule.onNodeWithText("نام دارو را بنویس").assertExists()
         rule.onNodeWithText("نام دارو").performTextInput("سفالکسین")
-        shot("form-top")
+        shot("form-medicine")
+        rule.onNodeWithText("ذخیره و افزودن داروی بعدی").performClick()
+        rule.onNodeWithText("سفالکسین").assertDoesNotExist()
+        rule.onNodeWithText("نام دارو").performTextInput("متفورمین")
+        rule.onNodeWithText("ذخیره").performClick()
+        waitFor("متفورمین"); waitFor("سفالکسین")
+
+        rule.onNodeWithText("یادآوری").performClick()
+        waitFor("۲ دارو هنوز یادآوری ندارد؛ برای انتخاب بزن.")
+        rule.onNodeWithContentDescription("یادآوری جدید").performClick()
+        waitFor("سفالکسین")
+        shot("pick")
+        rule.onNodeWithText("سفالکسین").performClick()
+        waitFor("دستور مصرف")
+        rule.onNodeWithText("مثلاً «با یک لیوان آب»").performTextInput("بعد از صبحانه با آب زیاد")
+        shot("form-reminder")
         rule.onNodeWithText("هر ۸ ساعت").performScrollTo().performClick()
-        shot("form-times")
-        rule.onAllNodesWithText("۸:۰۰").onFirst().performScrollTo().performClick()
-        shot("time-picker")
+        rule.onNodeWithText("۸:۰۰").performScrollTo().performClick()
         rule.onNodeWithText("انصراف").performClick()
         rule.onNodeWithText("شروع").performScrollTo()
         rule.onAllNodesWithText(ir.daroyar.app.logic.faDate(today, true)).onFirst().performClick()
-        shot("date-picker")
         rule.onNodeWithText("انتخاب").performClick()
-        rule.onNodeWithText("ذخیره").performClick()
-        rule.waitUntil(5000) { runBlocking { app.repo.store.medicines().isNotEmpty() } }
-        val m = runBlocking { app.repo.store.medicines().single() }
-        assertEquals("سفالکسین", m.name)
-        assertEquals(listOf(0, 480, 960), m.times.map { it.minute })
+        rule.onNodeWithText("ذخیرهٔ یادآوری").performClick()
+        waitFor("بعد از صبحانه با آب زیاد")
+
+        val meds = runBlocking { app.repo.store.medicines() }.associateBy { it.name }
+        assertEquals(2, meds.size)
+        assertEquals(listOf(0, 480, 960), meds["سفالکسین"]!!.times.map { it.minute })
+        assertEquals(Repeat.DAILY, meds["سفالکسین"]!!.repeat)
+        assertEquals(Repeat.NONE, meds["متفورمین"]!!.repeat)
     }
 }

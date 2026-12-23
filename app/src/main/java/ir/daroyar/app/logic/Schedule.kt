@@ -20,7 +20,7 @@ object Schedule {
             Repeat.WEEKDAYS -> m.weekdays shr weekdayIndex(day) and 1 == 1
             Repeat.INTERVAL -> n % m.intervalDays.coerceAtLeast(1) == 0L
             Repeat.CYCLE -> n % (m.cycleOn + m.cycleOff).coerceAtLeast(1) < m.cycleOn
-            Repeat.AS_NEEDED -> false
+            Repeat.AS_NEEDED, Repeat.NONE -> false
         }
     }
 
@@ -67,7 +67,7 @@ object Schedule {
             Repeat.WEEKDAYS -> perDay * Integer.bitCount(m.weekdays and 127) / 7
             Repeat.INTERVAL -> perDay / m.intervalDays.coerceAtLeast(1)
             Repeat.CYCLE -> perDay * m.cycleOn / (m.cycleOn + m.cycleOff).coerceAtLeast(1)
-            Repeat.AS_NEEDED -> 0.0
+            Repeat.AS_NEEDED, Repeat.NONE -> 0.0
         }
     }
 

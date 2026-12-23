@@ -19,6 +19,8 @@ enum class Food(val label: String) {
 }
 
 enum class Repeat(val label: String) {
+    /** In the medicine list only; the user has not set a reminder for it. */
+    NONE("یادآوری ندارد"),
     DAILY("هر روز"), WEEKDAYS("روزهای هفته"), INTERVAL("هر چند روز"), CYCLE("دوره‌ای"), AS_NEEDED("در صورت نیاز"),
 }
 
@@ -37,7 +39,7 @@ data class Medicine(
     val food: Food = Food.ANY,
     val doctor: String = "",
     val notes: String = "",
-    val repeat: Repeat = Repeat.DAILY,
+    val repeat: Repeat = Repeat.NONE,
     /** Bit 0 is Saturday. */
     val weekdays: Int = 0,
     val intervalDays: Int = 2,
@@ -52,7 +54,10 @@ data class Medicine(
     val lowStock: Double = 5.0,
     /** Last day whose doses are already rows in the doses table. */
     val generatedThrough: Long = 0,
-)
+) {
+    val title get() = listOf(name, strength).filter { it.isNotBlank() }.joinToString(" ")
+    val hasReminder get() = repeat != Repeat.NONE
+}
 
 /**
  * One planned (or as-needed) dose. Rows are created ahead of time, so later edits of the

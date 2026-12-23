@@ -26,13 +26,24 @@ class Repository(val db: Db, val photos: Photos, private val clock: () -> Clock 
         id
     }
 
-    suspend fun setPaused(id: Long, paused: Boolean) = db.withTransaction {
-        val m = store.medicine(id)?.copy(paused = paused) ?: return@withTransaction
-        if (paused) store.pending().filter { it.medId == id && it.dueMillis() <= nowMillis() }
-            .forEach { store.update(it.copy(status = DoseStatus.MISSED, nextRing = null)) }
-        store.update(m)
-        replan(m)
+    /** Applies [change] to the current row, so a form left open cannot undo newer data such as the stock. */
+    suspend fun edit(id: Long, change: (Medicine) -> Medicine) = db.withTransaction {
+        store.medicine(id)?.let { save(change(it)) }
     }
+
+    suspend fun setPaused(id: Long, paused: Boolean) = db.withTransaction {
+        if (paused) closeOverdue(id)
+        edit(id) { it.copy(paused = paused) }
+    }
+
+    /** Stops reminding but keeps the medicine and its history. */
+    suspend fun removeReminder(id: Long) = db.withTransaction {
+        closeOverdue(id)
+        edit(id) { it.copy(repeat = Repeat.NONE, paused = false) }
+    }
+
+    private suspend fun closeOverdue(id: Long) = store.pending().filter { it.medId == id && it.dueMillis() <= nowMillis() }
+        .forEach { store.update(it.copy(status = DoseStatus.MISSED, nextRing = null)) }
 
     suspend fun delete(id: Long) = store.deleteMedicine(id)
 

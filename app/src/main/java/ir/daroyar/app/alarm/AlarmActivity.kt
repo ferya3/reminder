@@ -134,7 +134,7 @@ fun AlarmScreen(
         if (list.size == 1) {
             val (m, d) = list[0]
             MedPicture(m, 220.dp)
-            Text(listOf(m.name, m.strength).filter { it.isNotBlank() }.joinToString(" "), style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
+            Text(m.title, style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
             Text(Notifier.describe(m, d.amount), style = MaterialTheme.typography.titleLarge)
             if (m.notes.isNotBlank()) Text(m.notes, textAlign = TextAlign.Center)
         } else list.forEach { (m, d) ->
@@ -144,7 +144,7 @@ fun AlarmScreen(
                         MedPicture(m, 84.dp)
                         Spacer(Modifier.width(12.dp))
                         Column {
-                            Text(listOf(m.name, m.strength).filter { it.isNotBlank() }.joinToString(" "), style = MaterialTheme.typography.titleLarge)
+                            Text(m.title, style = MaterialTheme.typography.titleLarge)
                             Text("${Notifier.describe(m, d.amount)} • ساعت ${faTime(d.minute)}")
                             if (m.notes.isNotBlank()) Text(m.notes, style = MaterialTheme.typography.bodySmall)
                         }

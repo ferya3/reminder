@@ -12,6 +12,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -82,6 +84,7 @@ import ir.daroyar.app.logic.faDate
 import ir.daroyar.app.logic.faNumber
 import ir.daroyar.app.logic.faTime
 import ir.daroyar.app.logic.parseAmount
+import ir.daroyar.app.logic.toLatinDigits
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -92,15 +95,22 @@ import java.util.UUID
 /** Text typed into the number fields, kept as typed until saving. */
 private data class TimeRow(val minute: Int, val amount: String)
 
+/** Contents of either form. Each form writes back only its own fields. */
 private data class Draft(
     val m: Medicine, val rows: List<TimeRow>, val asNeeded: String, val stock: String, val low: String,
     val interval: String, val on: String, val off: String,
 ) {
-    /** The first problem in the form, or null when it can be saved. */
-    fun problem(): String? = when {
+    /** The first mistake in the medicine form, or null. */
+    fun infoProblem(): String? = when {
         m.name.isBlank() -> "نام دارو را بنویس"
-        m.repeat == Repeat.AS_NEEDED && parseAmount(asNeeded) == null -> "مقدار هر بار مصرف درست نیست"
-        m.repeat == Repeat.AS_NEEDED -> stockProblem()
+        stock.isNotBlank() && stockValue() == null -> "موجودی درست نیست"
+        stock.isNotBlank() && parseAmount(low) == null -> "حد هشدار موجودی درست نیست"
+        else -> null
+    }
+
+    /** The first mistake in the reminder form, or null. */
+    fun reminderProblem(): String? = when {
+        m.repeat == Repeat.AS_NEEDED -> if (parseAmount(asNeeded) == null) "مقدار هر بار مصرف درست نیست" else null
         rows.isEmpty() -> "حداقل یک ساعت مصرف اضافه کن"
         rows.any { parseAmount(it.amount) == null } -> "مقدار مصرف یکی از ساعت‌ها درست نیست"
         rows.distinctBy { it.minute }.size != rows.size -> "یک ساعت دو بار وارد شده"
@@ -108,22 +118,21 @@ private data class Draft(
         m.repeat == Repeat.INTERVAL && days(interval) == null -> "فاصلهٔ روزها درست نیست"
         m.repeat == Repeat.CYCLE && (days(on) == null || days(off) == null) -> "روزهای دوره درست نیست"
         m.endDay != null && m.endDay < m.startDay -> "تاریخ پایان قبل از شروع است"
-        else -> stockProblem()
-    }
-
-    private fun stockProblem() = when {
-        stock.isNotBlank() && stockValue() == null -> "موجودی درست نیست"
-        stock.isNotBlank() && parseAmount(low) == null -> "حد هشدار موجودی درست نیست"
         else -> null
     }
 
-    private fun stockValue() = parseAmount(stock) ?: 0.0.takeIf { ir.daroyar.app.logic.toLatinDigits(stock.trim()) == "0" }
+    private fun stockValue() = parseAmount(stock) ?: 0.0.takeIf { toLatinDigits(stock.trim()) == "0" }
 
-    fun toMedicine() = m.copy(
-        name = m.name.trim(), strength = m.strength.trim(), doctor = m.doctor.trim(), notes = m.notes.trim(),
-        times = if (m.repeat == Repeat.AS_NEEDED) m.times else rows.map { DoseTime(it.minute, parseAmount(it.amount)!!) }.sortedBy { it.minute },
+    /** [stockEdited] false keeps the row's own stock, which a dose may have lowered meanwhile. */
+    fun infoOnto(to: Medicine, stockEdited: Boolean = true) = to.copy(
+        name = m.name.trim(), strength = m.strength.trim(), form = m.form, color = m.color, photo = m.photo, doctor = m.doctor.trim(),
+        stock = if (!stockEdited) to.stock else if (stock.isBlank()) null else stockValue(), lowStock = parseAmount(low) ?: 5.0,
+    )
+
+    fun reminderOnto(to: Medicine) = to.copy(
+        repeat = m.repeat, weekdays = m.weekdays, food = m.food, notes = m.notes.trim(), startDay = m.startDay, endDay = m.endDay,
+        times = if (m.repeat == Repeat.AS_NEEDED) to.times else rows.map { DoseTime(it.minute, parseAmount(it.amount)!!) }.sortedBy { it.minute },
         asNeededAmount = parseAmount(asNeeded) ?: 1.0,
-        stock = if (stock.isBlank()) null else stockValue(), lowStock = parseAmount(low) ?: 5.0,
         intervalDays = days(interval) ?: 2, cycleOn = days(on) ?: 21, cycleOff = days(off) ?: 7,
     )
 
@@ -151,9 +160,10 @@ private data class Draft(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+/** Step one: what the medicine is. [onNext] saves nothing itself; it opens an empty form for the next medicine. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun EditScreen(id: Long, onClose: () -> Unit) {
+fun MedicineForm(id: Long, onClose: () -> Unit, onNext: () -> Unit) {
     val context = LocalContext.current
     val app = context.app
     val scope = rememberCoroutineScope()
@@ -168,12 +178,8 @@ fun EditScreen(id: Long, onClose: () -> Unit) {
     val m = draft.m
     fun set(d: Draft) { draftState.value = d }
     fun med(change: Medicine.() -> Medicine) { draftState.value = draftState.value!!.let { it.copy(m = it.m.change()) } }
-
     var tried by rememberSaveable { mutableStateOf(false) }
-    var askDiscard by remember { mutableStateOf(false) }
     var askDelete by remember { mutableStateOf(false) }
-    val leave = { if (draft.json() != original) askDiscard = true else onClose() }
-    BackHandler(onBack = leave)
 
     // ---- photo ----
     var cameraFile by rememberSaveable { mutableStateOf<String?>(null) }
@@ -196,34 +202,26 @@ fun EditScreen(id: Long, onClose: () -> Unit) {
             .onFailure { Toast.makeText(context, "برنامهٔ دوربین پیدا نشد", Toast.LENGTH_LONG).show() }
     }
 
-    Scaffold(
-        Modifier.imePadding(),
-        topBar = {
-            TopAppBar(
-                { Text(if (id == 0L) "داروی جدید" else "ویرایش دارو") },
-                navigationIcon = { IconButton(leave) { Icon(Icons.Default.Close, "بستن") } },
-                actions = { if (id != 0L) IconButton({ askDelete = true }) { Icon(Icons.Default.Delete, "حذف دارو") } },
-            )
+    fun save(then: () -> Unit) {
+        tried = true
+        if (draft.infoProblem() != null) return
+        val stockEdited = id == 0L || draft.stock != original?.let { Draft.parse(it).stock }
+        app.scope.launch {
+            app.reminders.edit { if (id == 0L) save(draft.infoOnto(Medicine(startDay = today()))) else edit(id) { draft.infoOnto(it, stockEdited) } }
+        }
+        then()
+    }
+
+    FormPage(
+        if (id == 0L) "داروی جدید" else "ویرایش دارو", changed = draft.json() != original, problem = draft.infoProblem().takeIf { tried },
+        onClose = onClose, onDelete = if (id == 0L) null else ({ askDelete = true }),
+        buttons = {
+            Button({ save(onClose) }, Modifier.fillMaxWidth().height(52.dp)) { Text("ذخیره") }
+            if (id == 0L) OutlinedButton({
+                save { Toast.makeText(context, "«${m.name.trim()}» اضافه شد", Toast.LENGTH_SHORT).show(); onNext() }
+            }, Modifier.fillMaxWidth().height(52.dp)) { Text("ذخیره و افزودن داروی بعدی") }
         },
-        bottomBar = {
-            Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(16.dp)) {
-                val problem = draft.problem()
-                if (tried && problem != null) Text(problem, Modifier.padding(bottom = 8.dp), MaterialTheme.colorScheme.error)
-                Button({
-                    tried = true
-                    if (problem == null) {
-                        val medicine = draft.toMedicine()
-                        app.scope.launch { app.reminders.edit { save(medicine) } }
-                        onClose()
-                    }
-                }, Modifier.fillMaxWidth().height(52.dp)) { Text("ذخیره") }
-            }
-        },
-    ) { pad ->
-        Column(
-            Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-            Arrangement.spacedBy(12.dp),
-        ) {
+    ) {
             Panel {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     MedPicture(m, 96.dp, zoomable = true)
@@ -251,8 +249,74 @@ fun EditScreen(id: Long, onClose: () -> Unit) {
             }
 
             Panel {
+                Text("موجودی", style = MaterialTheme.typography.titleMedium)
+                Text("اگر تعداد را بنویسی، با هر مصرف کم می‌شود و قبل از تمام شدن خبرت می‌کنم. (اختیاری)", style = MaterialTheme.typography.bodySmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Number("الان چند ${m.form.unit} داری؟", draft.stock, Modifier.weight(1f)) { set(draft.copy(stock = it)) }
+                    Number("هشدار وقتی رسید به", draft.low, Modifier.weight(1f)) { set(draft.copy(low = it)) }
+                }
+            }
+
+            Panel { Field("نام پزشک (اختیاری)", m.doctor) { med { copy(doctor = it) } } }
+    }
+    if (askDelete) Confirm(
+        "حذف ${m.name}", "دارو، یادآوری و تمام سابقهٔ مصرفش پاک می‌شود. اگر فقط می‌خواهی زنگ نزند، یادآوری‌اش را در صفحهٔ «یادآوری» متوقف یا حذف کن.", "حذف کن", { askDelete = false },
+    ) { app.scope.launch { app.reminders.edit { delete(id) } }; onClose() }
+}
+
+/** Step two: how the chosen medicine must be taken. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ReminderForm(id: Long, onClose: () -> Unit) {
+    val app = LocalContext.current.app
+    val draftState = rememberSaveable(stateSaver = Draft.saver) { mutableStateOf<Draft?>(null) }
+    var original by rememberSaveable { mutableStateOf<String?>(null) }
+    var isNew by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(id) {
+        if (draftState.value != null) return@LaunchedEffect
+        val stored = app.repo.store.medicine(id) ?: return@LaunchedEffect onClose()
+        isNew = stored.repeat == Repeat.NONE
+        val d = Draft.of(if (isNew) stored.copy(repeat = Repeat.DAILY, startDay = app.repo.today(), endDay = null) else stored)
+        original = d.json()
+        draftState.value = d
+    }
+    val draft = draftState.value ?: return
+    val m = draft.m
+    fun set(d: Draft) { draftState.value = d }
+    fun med(change: Medicine.() -> Medicine) { draftState.value = draftState.value!!.let { it.copy(m = it.m.change()) } }
+    var tried by rememberSaveable { mutableStateOf(false) }
+    var askDelete by remember { mutableStateOf(false) }
+
+    FormPage(
+        if (isNew) "یادآوری جدید" else "ویرایش یادآوری", changed = draft.json() != original, problem = draft.reminderProblem().takeIf { tried },
+        onClose = onClose, onDelete = if (isNew) null else ({ askDelete = true }),
+        buttons = {
+            Button({
+                tried = true
+                if (draft.reminderProblem() == null) {
+                    app.scope.launch { app.reminders.edit { edit(id) { draft.reminderOnto(it) } } }
+                    onClose()
+                }
+            }, Modifier.fillMaxWidth().height(52.dp)) { Text("ذخیرهٔ یادآوری") }
+        },
+    ) {
+            Panel(color = MaterialTheme.colorScheme.primaryContainer) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    MedPicture(m, 64.dp, zoomable = true)
+                    Spacer(Modifier.width(12.dp))
+                    Text(m.title, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                }
+            }
+
+            Panel {
+                Text("دستور مصرف", style = MaterialTheme.typography.titleMedium)
+                Text("هر چه دکتر گفته بنویس؛ موقع زنگ زدن نشانت می‌دهم.", style = MaterialTheme.typography.bodySmall)
+                Field("مثلاً «با یک لیوان آب»", m.notes, singleLine = false) { med { copy(notes = it) } }
+            }
+
+            Panel {
                 Text("برنامهٔ مصرف", style = MaterialTheme.typography.titleMedium)
-                Chips(Repeat.entries, m.repeat, { it.label }) { med { copy(repeat = it) } }
+                Chips(Repeat.entries - Repeat.NONE, m.repeat, { it.label }) { med { copy(repeat = it) } }
                 when (m.repeat) {
                     Repeat.WEEKDAYS -> FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         WEEKDAYS.forEachIndexed { i, d ->
@@ -268,7 +332,7 @@ fun EditScreen(id: Long, onClose: () -> Unit) {
                         Text("زنگ نمی‌زند؛ هر وقت مصرف کردی از صفحهٔ امروز ثبتش کن.", style = MaterialTheme.typography.bodySmall)
                         Number("مقدار هر بار (${m.form.unit})", draft.asNeeded) { set(draft.copy(asNeeded = it)) }
                     }
-                    Repeat.DAILY -> {}
+                    Repeat.DAILY, Repeat.NONE -> {}
                 }
                 if (m.repeat != Repeat.AS_NEEDED) TimesEditor(draft.rows, m.form.unit) { set(draft.copy(rows = it)) }
             }
@@ -279,27 +343,46 @@ fun EditScreen(id: Long, onClose: () -> Unit) {
                 if (m.repeat != Repeat.AS_NEEDED) Dates(m) { med(it) }
             }
 
-            Panel {
-                Text("موجودی", style = MaterialTheme.typography.titleMedium)
-                Text("اگر تعداد را بنویسی، با هر مصرف کم می‌شود و قبل از تمام شدن خبرت می‌کنم. (اختیاری)", style = MaterialTheme.typography.bodySmall)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Number("الان چند ${m.form.unit} داری؟", draft.stock, Modifier.weight(1f)) { set(draft.copy(stock = it)) }
-                    Number("هشدار وقتی رسید به", draft.low, Modifier.weight(1f)) { set(draft.copy(low = it)) }
-                }
-            }
-
-            Panel {
-                Field("نام پزشک (اختیاری)", m.doctor) { med { copy(doctor = it) } }
-                Field("یادداشت، مثلاً «با یک لیوان آب» (اختیاری)", m.notes, singleLine = false) { med { copy(notes = it) } }
-            }
-            Spacer(Modifier.height(8.dp))
-        }
     }
-
-    if (askDiscard) Confirm("ذخیره نشده", "تغییرات دور ریخته شود؟", "دور بریز", { askDiscard = false }, onClose)
     if (askDelete) Confirm(
-        "حذف ${m.name}", "دارو و تمام سابقهٔ مصرفش پاک می‌شود. اگر فقط می‌خواهی زنگ نزند، «توقف موقت» را از فهرست داروها بزن.", "حذف کن", { askDelete = false },
-    ) { app.scope.launch { app.reminders.edit { delete(id) } }; onClose() }
+        "حذف یادآوری ${m.name}", "دیگر برای این دارو زنگ نمی‌زند. خود دارو و سابقهٔ مصرفش می‌ماند.", "حذف یادآوری", { askDelete = false },
+    ) { app.scope.launch { app.reminders.edit { removeReminder(id) } }; onClose() }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FormPage(
+    title: String, changed: Boolean, problem: String?, onClose: () -> Unit, onDelete: (() -> Unit)?,
+    buttons: @Composable ColumnScope.() -> Unit, content: @Composable ColumnScope.() -> Unit,
+) {
+    var askDiscard by remember { mutableStateOf(false) }
+    val leave = { if (changed) askDiscard = true else onClose() }
+    BackHandler(onBack = leave)
+    Scaffold(
+        Modifier.imePadding(),
+        topBar = {
+            TopAppBar(
+                { Text(title) },
+                navigationIcon = { IconButton(leave) { Icon(Icons.Default.Close, "بستن") } },
+                actions = { if (onDelete != null) IconButton(onDelete) { Icon(Icons.Default.Delete, "حذف") } },
+            )
+        },
+        bottomBar = {
+            Column(
+                Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).navigationBarsPadding().padding(16.dp, 10.dp),
+                Arrangement.spacedBy(8.dp),
+            ) {
+                if (problem != null) Text(problem, color = MaterialTheme.colorScheme.error)
+                buttons()
+            }
+        },
+    ) { pad ->
+        Column(
+            Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 8.dp),
+            Arrangement.spacedBy(12.dp), content = content,
+        )
+    }
+    if (askDiscard) Confirm("ذخیره نشده", "تغییرات دور ریخته شود؟", "دور بریز", { askDiscard = false }, onClose)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
